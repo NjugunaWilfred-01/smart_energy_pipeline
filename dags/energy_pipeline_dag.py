@@ -1,42 +1,53 @@
-import json
-from kafka import KafkaConsumer
+# Airflow DAG that runs two SQL tasks: daily consumption aggregation and anomaly detection
+from datetime import datetime, timedelta
+from airflow import DAG
+from airflow.operators.python import PythonOperator
 import psycopg2
-from psycopg2.extras import execute_values
+import os
 
 
-TOPIC = 'smart_meter_stream'
+DEFAULT_ARGS = {
+'owner': 'you',
+'depends_on_past': False,
+'retries': 1,
+'retry_delay': timedelta(minutes=5),
+}
 
 
-consumer = KafkaConsumer(TOPIC, bootstrap_servers='localhost:9092', value_deserializer=lambda m: json.loads(m.decode('utf-8')))
+SQL_DIR = '/opt/airflow/sql'
 
 
-conn = psycopg2.connect(host='localhost', dbname='smart_energy', user='postgres', password='postgres')
+with DAG(
+dag_id='energy_pipeline',
+default_args=DEFAULT_ARGS,
+description='Simple pipeline to aggregate smart meter data',
+schedule_interval='@hourly',
+start_date=datetime(2025, 1, 1),
+catchup=False,
+) as dag:
 
 
-BATCH_SIZE = 100
-
-
-def flush_batch(rows):
+def run_sql_file(sql_path: str):
+# connection uses Airflow's environment pointing to Postgres
+conn = psycopg2.connect(host=os.environ.get('PG_HOST','postgres'), dbname=os.environ.get('PG_DB','smart_energy'), user=os.environ.get('PG_USER','postgres'), password=os.environ.get('PG_PASSWORD','postgres'))
+with open(sql_path, 'r') as f:
+sql = f.read()
 with conn.cursor() as cur:
-execute_values(cur,
-"INSERT INTO raw_meter_data (ts, household_id, energy_kwh, location) VALUES %s",
-rows
-)
+cur.execute(sql)
 conn.commit()
+conn.close()
 
 
-batch = []
-print('Starting consumer, writing to Postgres...')
-for msg in consumer:
-v = msg.value
-row = (v['ts'], int(v['household_id']), float(v['energy_kwh']), v.get('location'))
-batch.append(row)
-if len(batch) >= BATCH_SIZE:
-flush_batch(batch)
-print('Flushed', len(batch), 'rows')
-batch = []
+def do_daily_consumption():
+run_sql_file(os.path.join(SQL_DIR, 'daily_consumption.sql'))
 
 
-# on exit flush
-if batch:
-flush_batch(batch)
+def do_anomalies():
+run_sql_file(os.path.join(SQL_DIR, 'anomalies.sql'))
+
+
+t1 = PythonOperator(task_id='daily_consumption', python_callable=do_daily_consumption)
+t2 = PythonOperator(task_id='anomaly_detection', python_callable=do_anomalies)
+
+
+t1 >> t2
