@@ -1,7 +1,7 @@
 version: '3.8'
 services:
 zookeeper:
-image: bitnami/zookeeper:latest
+image: bitnami/zookeeper:3.8
 environment:
 - ALLOW_ANONYMOUS_LOGIN=yes
 ports:
@@ -9,7 +9,7 @@ ports:
 
 
 kafka:
-image: bitnami/kafka:latest
+image: bitnami/kafka:3.5.1
 environment:
 - KAFKA_BROKER_ID=1
 - KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181
@@ -34,5 +34,24 @@ volumes:
 - pgdata:/var/lib/postgresql/data
 
 
+# optional: a lightweight Airflow service using the official image
+airflow:
+image: apache/airflow:2.9.1
+restart: always
+environment:
+- AIRFLOW__CORE__LOAD_EXAMPLES=False
+- AIRFLOW__CORE__EXECUTOR=LocalExecutor
+- AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://postgres:postgres@postgres:5432/smart_energy
+volumes:
+- ./dags:/opt/airflow/dags
+- ./sql:/opt/airflow/sql
+- ./logs/airflow:/opt/airflow/logs
+depends_on:
+- postgres
+ports:
+- '8080:8080'
+
+
 volumes:
 pgdata:
+airflow_logs:
